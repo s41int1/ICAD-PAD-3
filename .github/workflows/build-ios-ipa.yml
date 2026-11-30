@@ -1,0 +1,146 @@
+name: Build Native iPad IPA (Gratis)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_version:
+        description: 'Etiqueta de versión para el nombre del archivo IPA (ej. v169)'
+        required: false
+        default: 'v169'
+
+jobs:
+  build-ipad-ipa:
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar Capacitor
+        run: npm install --no-audit --no-fund
+
+      - name: Preparar bundle web offline (incluye plantillas MINVU y fuentes)
+        run: npm run prepare:ios
+
+      - name: Crear y sincronizar proyecto nativo iOS/iPadOS
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Instalar ícono nativo SOBRECOTA 1024x1024
+        run: |
+          ICON_DST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          mkdir -p /tmp/sc_icon
+          if command -v rsvg-convert >/dev/null 2>&1; then
+            rsvg-convert -w 1024 -h 1024 scripts/sobrecota-icon.svg -o /tmp/sc_icon/icon.png
+          else
+            qlmanage -t -s 1024 -o /tmp/sc_icon scripts/sobrecota-icon.svg || true
+            if [ -f /tmp/sc_icon/sobrecota-icon.svg.png ]; then
+              mv /tmp/sc_icon/sobrecota-icon.svg.png /tmp/sc_icon/icon.png
+            fi
+          fi
+          if [ -f /tmp/sc_icon/icon.png ]; then
+            sips -z 1024 1024 /tmp/sc_icon/icon.png --out "$ICON_DST"
+            echo "Icono 1024x1024 instalado en $ICON_DST"
+          else
+            echo "Aviso: se mantiene icono por defecto de Capacitor"
+          fi
+
+      - name: Instalar motor nativo Swift iPadOS (Apple Pencil Pro, Haptics, AirDrop, AirPrint, Cmd HUD, LaunchScreen oscuro)
+        run: |
+          set -euo pipefail
+          cp native-ios/AppDelegate.swift ios/App/App/AppDelegate.swift
+          cp native-ios/LaunchScreen.storyboard ios/App/App/Base.lproj/LaunchScreen.storyboard
+          python3 - <<'PY'
+          import pathlib, re
+          sb = pathlib.Path("ios/App/App/Base.lproj/Main.storyboard")
+          txt = sb.read_text(encoding="utf-8")
+          if 'customClass="CAPBridgeViewController"' in txt:
+              txt = re.sub(
+                  r'customClass="CAPBridgeViewController"(?:\s+customModule="[^"]*")?',
+                  'customClass="SobrecotaViewController" customModule="App"',
+                  txt
+              )
+              sb.write_text(txt, encoding="utf-8")
+              print("Main.storyboard actualizado -> SobrecotaViewController")
+          else:
+              print("Aviso: CAPBridgeViewController no encontrado en Main.storyboard")
+          PY
+
+      - name: Configurar Info.plist para iPadOS Pro (120Hz ProMotion, Mouse/Trackpad Indirecto, Pantalla Completa y app Archivos)
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :UIStatusBarStyle" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIStatusBarStyle string UIStatusBarStyleLightContent" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIViewControllerBasedStatusBarAppearance" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIViewControllerBasedStatusBarAppearance bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIRequiresFullScreen" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIRequiresFullScreen bool false" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIFileSharingEnabled" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CADisableMinimumFrameDurationOnPhone" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CADisableMinimumFrameDurationOnPhone bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIApplicationSupportsIndirectInputEvents" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName SOBRECOTA CAD" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string SOBRECOTA CAD" "$PLIST"
+
+      - name: Compilar App.app para iPadOS (sin firma, listo para SideStore / Sideloadly)
+        run: |
+          set -euo pipefail
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              TARGETED_DEVICE_FAMILY="1,2" \
+              build
+          else
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              TARGETED_DEVICE_FAMILY="1,2" \
+              build
+          fi
+
+      - name: Empaquetar SOBRECOTA-CAD-iPad.ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP_PATH"
+          VER="${{ inputs.app_version || 'v169' }}"
+          SAFE_VER=$(echo "$VER" | tr -cd 'A-Za-z0-9._-')
+          rm -rf build/Payload build/*.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/App.app
+          cd build
+          zip -r -q "SOBRECOTA-CAD-iPad-${SAFE_VER}.ipa" Payload
+          ls -lh "SOBRECOTA-CAD-iPad-${SAFE_VER}.ipa"
+
+      - name: Publicar archivo .ipa descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: SOBRECOTA-CAD-iPad-${{ inputs.app_version || 'v169' }}
+          path: build/SOBRECOTA-CAD-iPad-*.ipa
+          retention-days: 30
