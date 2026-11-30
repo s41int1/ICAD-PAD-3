@@ -1,0 +1,16 @@
+{
+  "name": "sobrecota-cad-ipad",
+  "version": "1.6.9",
+  "private": true,
+  "description": "SOBRECOTA CAD — Arquitectura 2D/3D y Expediente DOM (iPadOS Native Wrapper via Capacitor)",
+  "scripts": {
+    "prepare:ios": "node scripts/prepare-ios-web.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
